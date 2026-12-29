@@ -1,0 +1,35 @@
+{
+  "name": "pasteline",
+  "version": "1.0.0",
+  "description": "Instant LAN cross-device clipboard sync between Linux and Android",
+  "type": "module",
+  "bin": {
+    "clipbridge": "./clipbridge"
+  },
+  "scripts": {
+    "dev": "tsx watch server/index.ts",
+    "dev:client": "vite",
+    "build:client": "vite build",
+    "build:server": "tsc -p tsconfig.server.json && cp server/clipboard_gtk_x11.py dist/server/clipboard_gtk_x11.py",
+    "build": "npm run build:client && npm run build:server",
+    "start": "node dist/server/index.js",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "ws": "^8.18.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@types/ws": "^8.18.1",
+    "@vitejs/plugin-react": "^4.4.1",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vite": "^6.2.6"
+  }
+}

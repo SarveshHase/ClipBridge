@@ -1,0 +1,15 @@
+node_modules/
+dist/
+data/
+*.db
+*.db-shm
+*.db-wal
+*.log
+.env
+.certs/
+__pycache__/
+*.pyc
+.venv/
+android-companion/build/
+android-companion/.gradle/
+android-companion/app/build/

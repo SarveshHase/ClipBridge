@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Resolve real project directory even when invoked through ~/.local/bin/clipbridge symlink
+SOURCE_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+ROOT_DIR="$(cd "$(dirname "$SOURCE_PATH")" && pwd)"
+PORT="${PORT:-8787}"
+HTTPS_PORT="${HTTPS_PORT:-8788}"
+PID_FILE="${ROOT_DIR}/data/clipbridge.pid"
+LOG_FILE="${ROOT_DIR}/data/clipbridge.log"
+
+mkdir -p "${ROOT_DIR}/data"
+
+ensure_built() {
+  if [ ! -d "${ROOT_DIR}/node_modules" ]; then
+    echo "[clipbridge] Installing dependencies..."
+    (cd "$ROOT_DIR" && npm install --no-audit --no-fund)
+  fi
+  if [ ! -f "${ROOT_DIR}/dist/server/index.js" ] || [ ! -f "${ROOT_DIR}/dist/client/index.html" ]; then
+    echo "[clipbridge] Building production bundle..."
+    (cd "$ROOT_DIR" && npm run build)
+  fi
+}
+
+is_running() {
+  if [ -f "$PID_FILE" ]; then
+    local pid
+    pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      return 0
+    fi
+  fi
+  if curl -sS --max-time 1 "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
+
+get_lan_ip() {
+  ip -4 -o addr show scope global 2>/dev/null | awk '!/docker|br-|veth/ {split($4,a,"/"); print a[1]; exit}'
+}
+
+print_help() {
+  cat <<EOF
+clipbridge — Instant LAN clipboard sync between Linux and Android
+
+Usage:
+  clipbridge [start]     Start in foreground (prints terminal QR code)
+  clipbridge bg | up     Start in background so you can close the terminal
+  clipbridge stop        Stop background clipbridge server
+  clipbridge restart     Restart background clipbridge server
+  clipbridge status      Show server status, LAN URLs, and connected devices
+  clipbridge open        Open the dashboard in your default browser
+  clipbridge logs        Tail background server logs
+  clipbridge rebuild     Rebuild frontend and backend bundles
+  clipbridge autostart   Install systemd user service to start on Ubuntu login
+  clipbridge help        Show this help message
+EOF
+}
+
+cmd="${1:-start}"
+
+case "$cmd" in
+  start)
+    ensure_built
+    if is_running; then
+      echo "[clipbridge] Already running on http://127.0.0.1:${PORT}"
+      echo "  Run 'clipbridge status' for details, 'clipbridge open' to launch dashboard, or 'clipbridge stop' to stop it."
+      exit 0
+    fi
+    LAN_IP="$(get_lan_ip)"
+    if [ -n "$LAN_IP" ] && command -v qrencode >/dev/null 2>&1; then
+      echo ""
+      echo "  Scan on Android (or open http://127.0.0.1:${PORT} for 1-click QR pairing):"
+      qrencode -t ANSIUTF8 -m 2 "https://${LAN_IP}:${HTTPS_PORT}/m" || true
+    fi
+    cd "$ROOT_DIR"
+    exec node dist/server/index.js
+    ;;
+
+  bg|up|daemon)
+    ensure_built
+    if is_running; then
+      echo "[clipbridge] Already running on http://127.0.0.1:${PORT}"
+      exit 0
+    fi
+    cd "$ROOT_DIR"
+    nohup node dist/server/index.js >>"$LOG_FILE" 2>&1 &
+    NEW_PID=$!
+    echo "$NEW_PID" > "$PID_FILE"
+    sleep 1
+    if kill -0 "$NEW_PID" 2>/dev/null; then
+      LAN_IP="$(get_lan_ip)"
+      echo "[clipbridge] Started in background (PID ${NEW_PID})"
+      echo "  Dashboard:     http://127.0.0.1:${PORT}"
+      if [ -n "$LAN_IP" ]; then
+        echo "  Android HTTP:  http://${LAN_IP}:${PORT}/m"
+        echo "  Android HTTPS: https://${LAN_IP}:${HTTPS_PORT}/m"
+      fi
+      echo "  Logs:          clipbridge logs"
+    else
+      echo "[clipbridge] Failed to start. Check logs: ${LOG_FILE}"
+      exit 1
+    fi
+    ;;
+
+  stop)
+    STOPPED=0
+    if [ -f "$PID_FILE" ]; then
+      PID="$(cat "$PID_FILE" 2>/dev/null || true)"
+      if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+        kill "$PID" 2>/dev/null || true
+        STOPPED=1
+      fi
+      rm -f "$PID_FILE"
+    fi
+    if [ "$STOPPED" -eq 0 ]; then
+      PIDS="$(pgrep -f "${ROOT_DIR}/dist/server/index.js" 2>/dev/null || true)"
+      if [ -n "$PIDS" ]; then
+        kill $PIDS 2>/dev/null || true
+        STOPPED=1
+      fi
+    fi
+    if [ "$STOPPED" -eq 1 ]; then
+      echo "[clipbridge] Stopped."
+    else
+      echo "[clipbridge] Not running."
+    fi
+    ;;
+
+  restart)
+    "$0" stop
+    sleep 0.5
+    "$0" bg
+    ;;
+
+  status)
+    if curl -sS --max-time 2 "http://127.0.0.1:${PORT}/api/status" >/tmp/clipbridge_status.json 2>/dev/null; then
+      node -e '
+        const fs = require("node:fs");
+        const s = JSON.parse(fs.readFileSync("/tmp/clipbridge_status.json", "utf8"));
+        const online = s.devices.filter(d => d.online).map(d => d.name).join(", ");
+        console.log("[clipbridge] Running");
+        console.log("  Dashboard:     http://127.0.0.1:" + s.network.httpPort);
+        console.log("  Android HTTP:  " + s.network.httpUrl + "/m");
+        if (s.network.httpsUrl) console.log("  Android HTTPS: " + s.network.httpsUrl + "/m");
+        console.log("  Backend:       " + s.clipboardBackend);
+        console.log("  Sync Paused:   " + (s.settings.paused ? "yes" : "no"));
+        console.log("  Online:        " + (online || "none"));
+      '
+      rm -f /tmp/clipbridge_status.json
+    else
+      echo "[clipbridge] Stopped (nothing listening on port ${PORT})."
+      exit 1
+    fi
+    ;;
+
+  open)
+    URL="http://127.0.0.1:${PORT}"
+    if ! is_running; then
+      "$0" bg
+    fi
+    if command -v xdg-open >/dev/null 2>&1; then
+      xdg-open "$URL" >/dev/null 2>&1 &
+      echo "[clipbridge] Opened ${URL}"
+    else
+      echo "[clipbridge] Open ${URL} in your browser."
+    fi
+    ;;
+
+  logs)
+    touch "$LOG_FILE"
+    exec tail -f "$LOG_FILE"
+    ;;
+
+  rebuild)
+    echo "[clipbridge] Rebuilding..."
+    (cd "$ROOT_DIR" && npm run build)
+    echo "[clipbridge] Build complete."
+    ;;
+
+  autostart)
+    exec "${ROOT_DIR}/scripts/install-autostart.sh"
+    ;;
+
+  help|-h|--help)
+    print_help
+    ;;
+
+  *)
+    echo "[clipbridge] Unknown command: $cmd"
+    echo ""
+    print_help
+    exit 1
+    ;;
+esac
