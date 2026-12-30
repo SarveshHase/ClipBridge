@@ -4,6 +4,8 @@ import { ClipItem, DeviceItem, StatusPayload } from '../types';
 import { copyTextToBrowserClipboard, formatRelativeTime } from '../utils';
 import { ClipCard } from './ClipCard';
 import {
+  ClipboardPasteIcon,
+  PinIcon,
   LaptopIcon,
   MoonIcon,
   PaperclipIcon,
@@ -49,6 +51,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({ theme, onTog
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [pairOpen, setPairOpen] = useState(false);
   const [lightboxClip, setLightboxClip] = useState<ClipItem | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -322,15 +325,23 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({ theme, onTog
   return (
     <div className="workbench">
       {/* Left Rail */}
-      <aside className="rail">
+      <aside className={`rail ${detailsOpen ? 'expanded' : ''}`}>
         <div className="brand-row">
           <div className="brand">
-            <img src="/icon.svg" alt="PasteLine" className="brand-logo" />
+            <img src="/icon.svg" alt="" className="brand-logo" />
             <div>
               <div className="brand-title">PasteLine</div>
-              <div className="brand-sub">LAN Clipboard Relay</div>
+              <div className="brand-sub">Local clipboard sync</div>
             </div>
           </div>
+          <button
+            className="btn details-toggle"
+            aria-expanded={detailsOpen}
+            onClick={() => setDetailsOpen(!detailsOpen)}
+          >
+            <span className={`status-dot ${!wsConnected ? 'offline' : paused ? 'paused' : 'live'}`} />
+            {detailsOpen ? 'Hide details' : 'Sync & devices'}
+          </button>
           <button
             className="icon-btn"
             onClick={onToggleTheme}
@@ -345,7 +356,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({ theme, onTog
         <section className="rail-section">
           <div className="rail-label">
             <span>Sync Engine</span>
-            <span className="mono">{status?.clipboardBackend || 'wayland'}</span>
+            <span className="mono">{status?.clipboardBackend || '—'}</span>
           </div>
           <div className="engine-card">
             <div className="engine-top">
@@ -359,6 +370,11 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({ theme, onTog
               </span>
               {wsConnected && rttMs !== null && <span className="rtt-chip mono">{rttMs} ms</span>}
             </div>
+            <div className="sync-path" aria-hidden="true">
+              <LaptopIcon size={27} />
+              <span className={wsConnected && !paused && devices.some(d => d.online && d.type === 'android') ? 'connected' : ''} />
+              <PhoneIcon size={25} />
+            </div>
             <div className="engine-meta">
               <span>{onlineCount} device{onlineCount === 1 ? '' : 's'} online</span>
               <span className="mono">{clips.length} clips</span>
@@ -368,7 +384,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({ theme, onTog
               onClick={handleTogglePause}
             >
               {paused ? <PlayIcon /> : <PauseIcon />}
-              {paused ? 'Resume Sync (P)' : 'Pause Sync (P)'}
+              {paused ? 'Resume sync' : 'Pause sync'} <kbd>P</kbd>
             </button>
           </div>
         </section>
@@ -392,7 +408,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({ theme, onTog
                   />
                 ) : (
                   <div className={`live-clip-preview ${latestClip.kind === 'code' ? 'mono' : ''}`}>
-                    {latestClip.textContent || latestClip.fileName || 'Binary clip'}
+                    {latestClip.meta?.isSensitive ? 'Sensitive clip hidden' : latestClip.textContent || latestClip.fileName || 'Binary clip'}
                   </div>
                 )}
                 <div className="live-clip-foot">
@@ -450,7 +466,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({ theme, onTog
         {/* Pair Android CTA */}
         <div className="rail-footer">
           <button className="btn btn-primary btn-full" onClick={() => setPairOpen(true)}>
-            <QrIcon /> Connect Android Phone
+            <QrIcon /> Connect Android phone
           </button>
           <div className="lan-badge">
             <span>LAN address</span>
@@ -464,19 +480,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({ theme, onTog
       {/* Main Stage */}
       <main className="stage">
         <header className="stage-header">
-          <div className="search-wrap">
-            <SearchIcon className="search-icon" />
-            <input
-              ref={searchRef}
-              type="text"
-              className="search-input"
-              placeholder="Search clipboard history…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-            {!search && <span className="kbd-hint">/</span>}
-          </div>
-
+          <h1>Clipboard</h1>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <a
               href="/m"
@@ -497,31 +501,14 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({ theme, onTog
           </div>
         </header>
 
-        {/* Filter Bar */}
-        <div className="filter-bar">
-          <div className="filter-pills">
-            {FILTERS.map((f) => (
-              <button
-                key={f.id}
-                className={`pill ${filter === f.id ? 'active' : ''}`}
-                onClick={() => setFilter(f.id)}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-          <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-            {filteredClips.length} item{filteredClips.length === 1 ? '' : 's'}
-          </span>
-        </div>
-
         {/* Quick Send Composer */}
         <div className="composer">
           <textarea
             ref={composerRef}
-            rows={1}
+            rows={2}
+            aria-label="New clip"
             className="composer-input"
-            placeholder="Type, paste an image (Ctrl+V), or drop any file here to push straight to your phone…"
+            placeholder="Type a message, paste an image, or drop a file…"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -545,20 +532,56 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({ theme, onTog
               }}
             />
             <button
-              className="icon-btn"
+              className="btn btn-ghost attach"
               onClick={() => fileInputRef.current?.click()}
               title="Send image or file"
               aria-label="Send image or file"
             >
-              <PaperclipIcon />
+              <PaperclipIcon /> Attach file
             </button>
             <button
               className="btn btn-primary btn-sm"
               onClick={handleSendText}
               disabled={!draft.trim() || sending}
             >
-              <SendIcon /> Push
+              <SendIcon /> {sending ? 'Sending…' : 'Send'}
             </button>
+          </div>
+        </div>
+
+        <div className="history-header">
+          <h2>History</h2>
+          <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+            {filteredClips.length} item{filteredClips.length === 1 ? '' : 's'}
+          </span>
+          <div className="search-wrap">
+            <SearchIcon className="search-icon" />
+            <input
+              ref={searchRef}
+              type="search"
+              aria-label="Search clipboard history"
+              className="search-input"
+              placeholder="Search clipboard history…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {!search && <span className="kbd-hint">/</span>}
+          </div>
+        </div>
+
+        {/* Filter Bar */}
+        <div className="filter-bar">
+          <div className="filter-pills">
+            {FILTERS.map((f) => (
+              <button
+                key={f.id}
+                className={`pill ${filter === f.id ? 'active' : ''}`}
+                aria-pressed={filter === f.id}
+                onClick={() => setFilter(f.id)}
+              >
+                {f.id === 'pinned' && <PinIcon />} {f.label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -566,19 +589,22 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({ theme, onTog
         <section className="stream">
           {filteredClips.length === 0 ? (
             <div className="empty-state">
+              <div className="empty-icon">
+                {search || filter !== 'all' ? <SearchIcon size={26} /> : <ClipboardPasteIcon size={28} />}
+              </div>
               <div className="empty-title">
                 {search || filter !== 'all'
                   ? 'No matching clipboard items'
-                  : 'Your clipboard stream is ready'}
+                  : 'Your history is empty'}
               </div>
               <div style={{ maxWidth: 420, fontSize: 13 }}>
                 {search || filter !== 'all'
                   ? 'Try clearing the search query or switching to All.'
-                  : 'Press Ctrl+C anywhere on your Ubuntu laptop, or connect your Android phone via QR code to start syncing instantly.'}
+                  : 'Copy something on your laptop or send a clip above to see it here.'}
               </div>
-              {!search && filter === 'all' && (
+              {!search && filter === 'all' && !devices.some(d => d.type === 'android') && (
                 <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={() => setPairOpen(true)}>
-                  <QrIcon /> Pair Android Phone
+                  <QrIcon /> Pair Android phone
                 </button>
               )}
             </div>
